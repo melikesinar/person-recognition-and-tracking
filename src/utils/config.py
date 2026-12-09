@@ -228,6 +228,25 @@ class Config:
     # Camera topology (overlaps, walking times). Set from the cameras YAML file.
     CAMERA_TOPOLOGY = {}
 
+    # --- Height cue (Faz 5, src/utils/height.py) ---
+    # Only for calibrated cameras: per camera in the cameras YAML file,
+    #   calibration: {K: [[fx,0,cx],[0,fy,cy],[0,0,1]], rvec: [..3], tvec: [..3]}   (centimetres)
+    # Set from that file (camera id -> 3x4 projection matrix).
+    CAMERA_PROJECTIONS = {}
+    HEIGHT_CUE_ENABLED = True
+    # Soft penalty: gap up to TOLERANCE is noise; each cm beyond lowers the fused score
+    # by PENALTY_PER_CM (20 cm gap -> -0.045). Chosen on WILDTRACK (docs/FAZ5_RAPOR.md).
+    HEIGHT_TOLERANCE_CM = 5.0
+    HEIGHT_PENALTY_PER_CM = 0.003
+    # Which boxes are measured: whole body, standing, big enough, plausible result
+    HEIGHT_EDGE_MARGIN_PX = 3
+    HEIGHT_MIN_BOX_PX = 60
+    HEIGHT_MIN_ASPECT = 1.8        # box height / width; sitting or bending people are lower
+    HEIGHT_RANGE_CM = (140.0, 220.0)
+    HEIGHT_GALLERY_SIZE = 60       # samples kept per person
+    HEIGHT_MIN_SAMPLES = 3         # a stored person needs this many samples to be compared
+    HEIGHT_OFFSET_MIN_SAMPLES = 30 # per camera, before its systematic offset is corrected
+
     # --- Analytics, privacy, robustness (Faz 4) ---
     # Record each run to output/sessions/<time>/ for the dashboard (dashboard/app.py).
     ANALYTICS_ENABLED = True
@@ -335,6 +354,14 @@ class Config:
         homographies = data.get("homographies") or {}
         Config.CAMERA_HOMOGRAPHIES = {str(k): v for k, v in homographies.items()}
         Config.CAMERA_TOPOLOGY = data.get("topology") or {}
+        # Faz 5: full camera calibration (for body height), optional per camera
+        from utils.height import projection_matrix
+        Config.CAMERA_PROJECTIONS = {}
+        for i, cam in enumerate(data.get("cameras") or []):
+            cal = cam.get("calibration")
+            if cal:
+                Config.CAMERA_PROJECTIONS[int(cam.get("id", i))] = projection_matrix(
+                    cal["K"], cal["rvec"], cal["tvec"])
         return cameras
 
     @staticmethod

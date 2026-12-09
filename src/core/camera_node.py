@@ -101,6 +101,16 @@ class CameraNode:
         # 2. Analyze Scene (Occlusions)
         occlusion_map = check_occlusions(tracker_results)
 
+        # 2b. Body height (Faz 5): only calibrated cameras, only tracks embedded this
+        # frame (same rate as appearance), only standing people seen in full
+        heights = self.resources['person_manager'].heights
+        self._height_map = {}
+        for (box, track_id, *_rest) in tracker_results:
+            if track_id in vector_map:
+                h = heights.measure(self.camera_id, box, frame.shape, occlusion_map.get(track_id, False))
+                if h is not None:
+                    self._height_map[track_id] = h
+
         # 3. Associate Identities
         current_track_ids = self._resolve_identities(frame, tracker_results, vector_map, cue_map, occlusion_map)
 
@@ -226,7 +236,7 @@ class CameraNode:
                                 is_valid_assignment = False
 
                 if is_valid_assignment:
-                    self._handle_existing_track(pid, vector, cues, is_occluded)
+                    self._handle_existing_track(pid, vector, cues, is_occluded, self._height(track_id))
                     if vector is None:
                         label, color = f"P{pid} (Low Q)", (100, 255, 100)
                     else:
@@ -284,8 +294,13 @@ class CameraNode:
                 used_pids.add(pid)
         return used_pids
 
+    def _height(self, track_id: int) -> List[Tuple[int, float]]:
+        """This frame's height sample of a track as [(camera_id, cm)], or []."""
+        h = getattr(self, "_height_map", {}).get(track_id)
+        return [(self.camera_id, h)] if h is not None else []
+
     def _handle_existing_track(self, pid: int, vector: Optional[np.ndarray], cues: Optional[PartCues],
-                               is_occluded: bool):
+                               is_occluded: bool, heights: Optional[List[Tuple[int, float]]] = None):
         """Updates known person with new data if conditions are met."""
         if vector is not None:
             last_update = self.buffer_manager.last_update_time_for_pid.get(pid, 0)
@@ -293,6 +308,7 @@ class CameraNode:
                 self.resources['person_manager'].incremental_update(pid, vector, is_occluded=is_occluded)
                 # Overlapping people mix their colours, so cues are only learned when not occluded
                 self.resources['person_manager'].add_cues(pid, cues)
+                self.resources['person_manager'].add_heights(pid, heights)
                 self.buffer_manager.last_update_time_for_pid[pid] = time.time()
 
     def _attempt_match_or_enroll(self, track_id: int, box: Any, vector: Optional[np.ndarray],
@@ -327,7 +343,7 @@ class CameraNode:
                 vector, query_cues, Config.REENTRY_SIMILARITY_THRESHOLD,
                 camera_id=self.camera_id, t=self.track_first_seen.get(track_id, now),
                 unavailable=used_pids | self.seen_with.get(track_id, set()),
-                foot=self._foot(box), now=now,
+                foot=self._foot(box), now=now, heights=self._height(track_id),
             )
 
             if spatial_pid and matcher.confirms(result, spatial_pid, Config.SPATIAL_REACQ_MIN_SCORE):
@@ -353,6 +369,8 @@ class CameraNode:
         buf["vectors"].append(vector)
         buf.setdefault("quality_scores", []).append(q_score)
         buf.setdefault("cues", []).append(cues)
+        buf.setdefault("heights", []).extend(self._height(track_id))
+        del buf["heights"][:-Config.MIN_ENROLL_FRAMES]
         buf["last_seen"] = time.time()
 
         # Maintain rolling window
@@ -380,7 +398,7 @@ class CameraNode:
                     avg_vector, buf_cues, self.resources['match_threshold'],
                     camera_id=self.camera_id, t=self.track_first_seen.get(track_id, now),
                     unavailable=used_pids | self.seen_with.get(track_id, set()),
-                    foot=self._foot(box), now=now,
+                    foot=self._foot(box), now=now, heights=buf["heights"],
                 )
 
                 # Only a close call is a reason to wait. "Looks like P3 but P3 is
@@ -403,8 +421,9 @@ class CameraNode:
                     pm.incremental_update(final_pid, avg_vector)
                     for c in buf_cues:
                         pm.add_cues(final_pid, c)
+                    pm.add_heights(final_pid, buf["heights"])
                 else:
-                    final_pid = pm.enroll_person(buf["vectors"], buf_cues)
+                    final_pid = pm.enroll_person(buf["vectors"], buf_cues, buf["heights"])
                     if result.blocked_by is not None and not undecided:
                         logger.info(f"[Cam {self.camera_id}] NEW PERSON: T{track_id} -> P{final_pid}, "
                                     f"{result.explain()}")

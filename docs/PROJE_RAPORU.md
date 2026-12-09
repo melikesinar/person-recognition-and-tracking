@@ -504,6 +504,7 @@ Kamera bazında IDP: C1 %85, C2 %39, C6 %90. C2'de belirgin bir sorun var, incel
 | 3 | Toparlama | EPFL kimlik sayısı | 7 | 6 (tutarlılık korunarak) |
 | 3 | İlk etiketli ölçüm (WILDTRACK) | Global IDP / IDF1 | — | %55 / %7 (başlangıç çizgisi) |
 | 4 | Panel, ısı haritası, alanlar, giriş-çıkış, gizlilik, sağlık | Kullanıcıya gösterilen çıktı | Kapanışta CSV | Canlı web paneli (ayrıntı: `docs/FAZ4_RAPOR.md`) |
+| 5 | Boy ipucu (kalibre kameralar, yumuşak puan cezası) | WILDTRACK global IDP / IDF1 | %55.2 / %7.3 | **%60.8 / %8.0** (ayrıntı: `docs/FAZ5_RAPOR.md`) |
 
 ---
 
@@ -585,7 +586,7 @@ Kamera bazında IDP: C1 %85, C2 %39, C6 %90. C2'de belirgin bir sorun var, incel
 3. Kamera bağlantısı kopunca yeniden bağlanma (RTSP).
 4. Gizlilik: verinin ne kadar saklanacağı (retention), kırpıntıların diske yazılmaması.
 5. Rota raporu (günlük özet, kalış süreleri).
-6. Kalibrasyonla boy tahmini.
+6. Kalibrasyonla boy tahmini: Faz 5'te yapıldı (`docs/FAZ5_RAPOR.md`); ofis kameraları için kalibrasyon gerekecek.
 
 **Performans (isteğe bağlı):** ONNX Runtime / OpenVINO ile Intel işlemcide 2–4 kat ek hız. Ek paket kurulumu gerektiriyor.
 

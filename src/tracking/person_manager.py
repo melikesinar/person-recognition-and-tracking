@@ -9,6 +9,7 @@ from utils.config import Config
 from utils.math_utils import l2_normalize
 from utils.logger import get_logger
 from core.appearance_cues import PART_NAMES, PartCues
+from utils.height import HeightModel
 
 logger = get_logger()
 
@@ -30,6 +31,8 @@ class PersonManager:
         self.known_persons_db = known_persons_db
         self.async_writer = async_writer
         self.vector_index = vector_index
+        # Faz 5: body height measurements (calibrated cameras only)
+        self.heights = HeightModel()
 
         self.next_permanent_id = 1
         logger.info("Person manager initialized (Multi-Vector Gallery Mode).")
@@ -38,7 +41,8 @@ class PersonManager:
         """Set the next available permanent ID."""
         self.next_permanent_id = next_id
 
-    def enroll_person(self, vectors: List[np.ndarray], cues: Optional[List[PartCues]] = None) -> int:
+    def enroll_person(self, vectors: List[np.ndarray], cues: Optional[List[PartCues]] = None,
+                      heights: Optional[List[Tuple[int, float]]] = None) -> int:
         """
         Enrolls a new person with a unique Permanent ID.
         Initializes the gallery with a representative vector from the batch.
@@ -46,6 +50,7 @@ class PersonManager:
         Args:
             vectors (list): List of feature vectors for the person
             cues (list): Part colour cues observed during enrollment (optional)
+            heights (list): (camera_id, height cm) measured during enrollment (optional)
 
         Returns:
             int: Newly assigned Permanent ID (P-ID)
@@ -81,10 +86,12 @@ class PersonManager:
         self.known_persons_db[new_pid] = {
             "vectors": gallery_vectors,
             "cues": [],
+            "heights": [],
             "created": current_dt
         }
         for c in cues or []:
             self.add_cues(new_pid, c)
+        self.add_heights(new_pid, heights)
 
         logger.info(f"CACHE ADD: P{new_pid} added to cache.")
         self.next_permanent_id += 1
@@ -211,6 +218,23 @@ class PersonManager:
                 best[name] = float(np.max(np.stack(q) @ np.stack(g).T))
         return best
 
+    # ------------------------------------------------------------------ height samples (Faz 5)
+
+    def add_heights(self, pid: int, samples: Optional[List[Tuple[int, float]]]):
+        """Stores (camera_id, height cm) measurements of a person (memory only, rolling window)."""
+        entry = self.known_persons_db.get(pid)
+        if entry is None or not samples:
+            return
+        gallery = entry.setdefault("heights", [])
+        gallery.extend(samples)
+        del gallery[:-Config.HEIGHT_GALLERY_SIZE]
+
+    def height_gap(self, pid: int, query: Optional[List[Tuple[int, float]]]) -> Optional[float]:
+        """Height difference (cm) between the query samples and a stored person, None if unknown."""
+        entry = self.known_persons_db.get(pid)
+        stored = entry.get("heights") if entry else None
+        return self.heights.gap(query, stored, min_a=1, min_b=Config.HEIGHT_MIN_SAMPLES)
+
     def merge_identities(self, keep_pid: int, drop_pid: int):
         """
         Merges two identities. Combines their galleries.
@@ -252,6 +276,7 @@ class PersonManager:
         # Update keep_pid
         keep_data["vectors"] = combined_gallery
         keep_data["cues"] = (keep_data.get("cues", []) + drop_data.get("cues", []))[-Config.CUE_GALLERY_SIZE:]
+        keep_data["heights"] = (keep_data.get("heights", []) + drop_data.get("heights", []))[-Config.HEIGHT_GALLERY_SIZE:]
         
         mongo_update_doc = {
             "$set": {
