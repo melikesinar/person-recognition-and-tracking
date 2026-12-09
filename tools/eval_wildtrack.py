@@ -64,6 +64,16 @@ def _read_matrix(path: Path, name: str):
     return np.array(text.split(), dtype=float)
 
 
+def camera_projection(root: Path, v: int) -> np.ndarray:
+    """3x4 projection matrix (centimetres) of WILDTRACK view v, for body height (Faz 5)."""
+    from utils.height import projection_matrix
+    name = CALIB_NAMES[v]
+    K = _read_matrix(root / "calibrations" / "intrinsic_zero" / f"intr_{name}.xml", "camera_matrix")
+    rvec = _read_matrix(root / "calibrations" / "extrinsic" / f"extr_{name}.xml", "rvec")
+    tvec = _read_matrix(root / "calibrations" / "extrinsic" / f"extr_{name}.xml", "tvec")
+    return projection_matrix(K, rvec, tvec)
+
+
 def ground_homographies(root: Path, views):
     """
     Image-to-image floor homographies between the selected views, from the
@@ -119,6 +129,7 @@ def main():
     Config.DETECTION_IMG_SIZE = args.imgsz
     Config.SPATIAL_GATE_PX = args.gate
     Config.CAMERA_HOMOGRAPHIES = ground_homographies(root, views)
+    Config.CAMERA_PROJECTIONS = {v: camera_projection(root, v) for v in views}
     # All WILDTRACK cameras look at the same square
     Config.CAMERA_TOPOLOGY = {"overlapping": [[a, b] for a in views for b in views if a < b]}
     for kv in args.set:

@@ -9,6 +9,9 @@ Decision steps:
        clothing colour similarity (see core/appearance_cues.fuse_scores). Parts
        that are not visible are left out. A candidate whose top AND bottom colours
        clearly differ is vetoed.
+    2b. Height (Faz 5): if both the query and the candidate have a measured body
+       height (calibrated cameras), the fused score is lowered softly by the
+       height difference beyond the measurement noise (utils/height.py).
     3. Feasibility (Faz 2): a candidate who is visible elsewhere at the same time,
        or could not have walked here in time (CameraTopology), is marked
        impossible. Impossible candidates can never be chosen.
@@ -41,6 +44,7 @@ class Candidate:
     reid_sim: float
     part_sims: Dict[str, float]
     impossible: Optional[str] = None  # reason, if this person cannot be here
+    height_gap: Optional[float] = None  # cm, if both heights are known
 
 
 @dataclass
@@ -49,6 +53,7 @@ class MatchResult:
     score: float
     reid_sim: float = 0.0
     part_sims: Dict[str, float] = field(default_factory=dict)
+    height_gap: Optional[float] = None
     ambiguous: bool = False            # a match was close but not decisive
     best: Optional[Candidate] = None   # best possible candidate (even if not accepted)
     rival: Optional[Candidate] = None  # why it was not decisive
@@ -57,7 +62,8 @@ class MatchResult:
 
     def describe(self) -> str:
         parts = ", ".join(f"{k}={v:.2f}" for k, v in self.part_sims.items()) or "no colour"
-        return f"fused={self.score:.2f} (reid={self.reid_sim:.2f}; {parts})"
+        height = f"; height gap {self.height_gap:.0f}cm" if self.height_gap is not None else ""
+        return f"fused={self.score:.2f} (reid={self.reid_sim:.2f}; {parts}{height})"
 
     def explain(self) -> str:
         """One-line reason for an undecided result (for logs)."""
@@ -79,7 +85,8 @@ class IdentityMatcher:
 
     def match(self, vector: np.ndarray, cues: List[PartCues], threshold: float,
               camera_id: Optional[int] = None, t: Optional[float] = None,
-              unavailable: Iterable[int] = (), foot=None, now: Optional[float] = None) -> MatchResult:
+              unavailable: Iterable[int] = (), foot=None, now: Optional[float] = None,
+              heights=None) -> MatchResult:
         """
         Args:
             vector: OSNet embedding of the query (single frame or averaged).
@@ -90,6 +97,7 @@ class IdentityMatcher:
             unavailable: identities held by other people in this camera right now.
             foot, now: the query person's current foot point in this camera and the
                 current time, for the same-spot check between overlapping cameras.
+            heights: (camera_id, cm) body height samples of the query, if measured.
         """
         unavailable = set(unavailable)
         cands: List[Candidate] = []
@@ -99,7 +107,10 @@ class IdentityMatcher:
             fused, vetoed = fuse_scores(reid_sim, part_sims)
             if vetoed:
                 continue
-            c = Candidate(pid, fused, reid_sim, part_sims)
+            gap = self.person_manager.height_gap(pid, heights) if heights else None
+            if gap is not None:
+                fused -= self.person_manager.heights.penalty(gap)
+            c = Candidate(pid, fused, reid_sim, part_sims, height_gap=gap)
             if pid in unavailable:
                 c.impossible = "seen next to this person in this camera"
             elif self.topology is not None and self.presence is not None and camera_id is not None:
@@ -129,10 +140,10 @@ class IdentityMatcher:
 
         if rival is not None:
             return MatchResult(pid=None, score=best.score, reid_sim=best.reid_sim,
-                               part_sims=best.part_sims, ambiguous=True, best=best, rival=rival,
+                               part_sims=best.part_sims, height_gap=best.height_gap, ambiguous=True, best=best, rival=rival,
                                blocked_by=blocked, candidates=cands)
         return MatchResult(pid=best.pid, score=best.score, reid_sim=best.reid_sim,
-                           part_sims=best.part_sims, best=best, candidates=cands)
+                           part_sims=best.part_sims, height_gap=best.height_gap, best=best, candidates=cands)
 
     @staticmethod
     def confirms(result: MatchResult, pid: int, min_score: float) -> bool:

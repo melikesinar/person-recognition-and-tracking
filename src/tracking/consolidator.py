@@ -82,6 +82,7 @@ class IdentityConsolidator:
         for name in PART_NAMES:
             samples = [c.parts[name] for c in d.get("cues", []) if c.parts.get(name) is not None]
             g[name] = np.stack(samples).astype(np.float32) if samples else None
+        g["heights"] = d.get("heights", [])
         return g
 
     def pair_score(self, ga: dict, gb: dict) -> Tuple[float, float, Dict[str, float]]:
@@ -90,7 +91,17 @@ class IdentityConsolidator:
         parts = {name: self._gallery_similarity(ga[name], gb[name])
                  for name in PART_NAMES if ga[name] is not None and gb[name] is not None}
         fused, vetoed = fuse_scores(reid, parts)
-        return (-1.0 if vetoed else fused), reid, parts
+        if vetoed:
+            return -1.0, reid, parts
+        # Faz 5: soft height penalty when both identities have enough height samples
+        hm = getattr(self.pm, "heights", None)
+        if hm is None:
+            return fused, reid, parts
+        gap = hm.gap(ga.get("heights"), gb.get("heights"),
+                     min_a=Config.HEIGHT_MIN_SAMPLES, min_b=Config.HEIGHT_MIN_SAMPLES)
+        if gap is not None:
+            parts = dict(parts, height_gap_cm=gap)
+        return fused - hm.penalty(gap), reid, parts
 
     def find_merges(self) -> List[Tuple[int, int, str]]:
         """Returns [(keep, drop, explanation)] best first, without overlapping ids."""
