@@ -505,6 +505,7 @@ Kamera bazında IDP: C1 %85, C2 %39, C6 %90. C2'de belirgin bir sorun var, incel
 | 3 | İlk etiketli ölçüm (WILDTRACK) | Global IDP / IDF1 | — | %55 / %7 (başlangıç çizgisi) |
 | 4 | Panel, ısı haritası, alanlar, giriş-çıkış, gizlilik, sağlık | Kullanıcıya gösterilen çıktı | Kapanışta CSV | Canlı web paneli (ayrıntı: `docs/FAZ4_RAPOR.md`) |
 | 5 | Boy ipucu (kalibre kameralar, yumuşak puan cezası) | WILDTRACK global IDP / IDF1 | %55.2 / %7.3 | **%60.8 / %8.0** (ayrıntı: `docs/FAZ5_RAPOR.md`) |
+| 6 | Panele soru-cevap (Gemini + kural tabanlı; sayıları her zaman sistem hesaplar) | Görülmemiş 54 soruda doğru / yanlış | Kurallar: %81.5 / %16.7 | **Gemini: %96.3 / %3.7**, uydurulan sayı 0 (sentetik oturum; ayrıntı: `docs/FAZ6_RAPOR.md`) |
 
 ---
 
@@ -587,6 +588,7 @@ Kamera bazında IDP: C1 %85, C2 %39, C6 %90. C2'de belirgin bir sorun var, incel
 4. Gizlilik: verinin ne kadar saklanacağı (retention), kırpıntıların diske yazılmaması.
 5. Rota raporu (günlük özet, kalış süreleri).
 6. Kalibrasyonla boy tahmini: Faz 5'te yapıldı (`docs/FAZ5_RAPOR.md`); ofis kameraları için kalibrasyon gerekecek.
+7. Soru-cevap (Faz 6): gerçek ofis kaydında, başkalarının yazdığı sorularla yeniden ölçmek; Gemini'ye toplu istatistik gönderilmesi için şirket onayı (onay yoksa "Sadece kurallar" modu çevrimdışı çalışır).
 
 **Performans (isteğe bağlı):** ONNX Runtime / OpenVINO ile Intel işlemcide 2–4 kat ek hız. Ek paket kurulumu gerektiriyor.
 
@@ -622,6 +624,8 @@ Kamera bazında IDP: C1 %85, C2 %39, C6 %90. C2'de belirgin bir sorun var, incel
 .venv\Scripts\python.exe tests\test_faz3_consolidation.py
 ```
 
-**Ayrıntılı faz raporları:** `docs/FAZ0_RAPOR.md`, `docs/FAZ1_RAPOR.md`, `docs/FAZ2_RAPOR.md`, `docs/FAZ4_RAPOR.md`, `docs/KOD_REHBERI.md`.
+**Ayrıntılı faz raporları:** `docs/FAZ0_RAPOR.md`, `docs/FAZ1_RAPOR.md`, `docs/FAZ2_RAPOR.md`, `docs/FAZ4_RAPOR.md`, `docs/FAZ5_RAPOR.md`, `docs/FAZ6_RAPOR.md`, `docs/KOD_REHBERI.md`.
 
 **Faz 4 (panel):** `.venv\Scripts\streamlit.exe run dashboard\app.py` → http://localhost:8501
+
+**Faz 6 (soru-cevap):** paneldeki "💬 Soru sor" sekmesi. Demo için `.venv\Scripts\python.exe tools\make_demo_session.py` (sentetik ofis oturumu); ölçüm `.venv\Scripts\python.exe tools\eval_qa.py --set test`. Gemini için `.env` dosyasına `GEMINI_API_KEY=...`.

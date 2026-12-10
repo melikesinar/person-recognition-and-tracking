@@ -23,6 +23,9 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 from analytics import stats  # noqa: E402
+from analytics.assistant import MODES, Assistant  # noqa: E402
+from analytics.qa import QueryEngine  # noqa: E402
+from analytics.qa_gemini import load_key  # noqa: E402
 
 SESSIONS_DIR = ROOT / "output" / "sessions"
 CAM_COLORS = ["#2563eb", "#ea580c", "#16a34a", "#9333ea", "#db2777", "#0891b2", "#ca8a04"]
@@ -112,11 +115,67 @@ gap = st.sidebar.slider("Ziyaret arası (sn)", 1.0, 30.0, float(meta_peek.get("v
                              "tekrar görünürse yeni ziyaret başlar.")
 min_dwell = st.sidebar.slider("En kısa ziyaret (sn)", 0.0, 10.0, 1.0, 0.5,
                               help="Bundan kısa ziyaretler tablolarda gösterilmez (yanından geçip gidenler).")
+qa_mode = st.sidebar.selectbox(
+    "Soru-cevap modu", MODES, index=0,
+    format_func={"gemini": "Gemini (önerilen; sorun olursa kurallar)", "kural": "Sadece kurallar (çevrimdışı)",
+                 "otomatik": "Önce kurallar, anlamazsa Gemini"}.get,
+    help="Kurallar: ücretsiz, anında, internet gerekmez. Gemini: daha esnek anlar; soru ve özet sayılar "
+         "Google'a gönderilir (görüntü gönderilmez). Her iki durumda da sayıları sistem hesaplar.")
+if qa_mode != "kural" and not load_key():
+    st.sidebar.caption("ℹ️ Gemini anahtarı yok (GEMINI_API_KEY); sadece kurallar kullanılacak.")
 priv = meta_peek.get("privacy", {})
 st.sidebar.caption(
     "🔒 Gizlilik: kişiler sadece numarayla (P1, P2...) tutulur, isim ve fotoğraf yok. "
     f"Kafalar görüntülerde {'pikselleştirilir' if priv.get('heads_pixelated') else 'pikselleştirilmez'}. "
     f"Kayıtlar {priv.get('retention_days', '?')} gün sonra silinir.")
+
+
+# ------------------------------------------------------------------ questions (Faz 6)
+
+SOURCE_BADGE = {"kural": "⚙️ kural", "gemini": "✨ Gemini", "yardım": "❔", "hata": "⚠️"}
+
+
+def render_qa(sess: stats.Session, now: float):
+    engine = QueryEngine(sess, gap=gap, min_dwell=min_dwell, now=now)
+    key = f"qa_history_{choice.name}"
+    hist = st.session_state.setdefault(key, [])
+    st.caption("İstatistikleri düz Türkçe sorun. Sayıları her zaman sistemin kendi hesapları verir; "
+               "soru anlaşılamazsa uydurmak yerine \"anlayamadım\" der. Her cevabın altında hangi hesabın "
+               "yapıldığı ve tablosu görünür.")
+    if sess.meta.get("synthetic"):
+        st.info("Bu oturum **sentetik** (tools/make_demo_session.py): kamera görüntüsünden değil, simülasyondan.")
+
+    asked = None
+    ex = engine.examples()
+    cols = st.columns(3)
+    for i, q in enumerate(ex[:6]):
+        if cols[i % 3].button(q, key=f"qa_ex_{i}", use_container_width=True):
+            asked = q
+    with st.form("qa_form", clear_on_submit=True):
+        c1, c2 = st.columns([6, 1])
+        typed = c1.text_input("Soru", placeholder="ör. Mutfakta insanlar ortalama ne kadar kalıyor?",
+                              label_visibility="collapsed")
+        if c2.form_submit_button("Sor", use_container_width=True) and typed.strip():
+            asked = typed.strip()
+    if asked:
+        with st.spinner("Cevaplanıyor..."):
+            ans = Assistant(engine, qa_mode).ask(asked)
+        hist.insert(0, (asked, ans))
+        del hist[20:]
+    if hist and st.button("Geçmişi temizle", key="qa_clear"):
+        hist.clear()
+    for q, a in hist:
+        with st.chat_message("user"):
+            st.markdown(q)
+        with st.chat_message("assistant"):
+            st.markdown(a.text.replace("\n", "  \n"))
+            meta = f"{SOURCE_BADGE.get(a.source, a.source)} · {a.seconds:.1f} sn"
+            st.caption(meta + (f" · ⚠️ {a.note}" if a.note else ""))
+            if a.tool:
+                with st.expander("Nasıl hesaplandı?"):
+                    st.code(f"{a.tool}({', '.join(f'{k}={v!r}' for k, v in a.args.items())})", language="python")
+                    if a.table is not None and not a.table.empty:
+                        st.dataframe(a.table, hide_index=True, use_container_width=True)
 
 
 # ------------------------------------------------------------------ page
@@ -152,8 +211,12 @@ def render():
     k[3].metric("En yoğun kamera", place_name(sess, busiest.iloc[0]["place"]) if not busiest.empty else "-")
     k[4].metric("Süre", fmt_dur(pos["t"].max() - pos["t"].min()))
 
-    tabs = st.tabs(["📊 Genel bakış", "🧭 Rotalar", "🔥 Isı haritası", "🟦 Alanlar", "🚪 Giriş-çıkış",
-                    "🩺 Sistem sağlığı"])
+    tabs = st.tabs(["📊 Genel bakış", "💬 Soru sor", "🧭 Rotalar", "🔥 Isı haritası", "🟦 Alanlar",
+                    "🚪 Giriş-çıkış", "🩺 Sistem sağlığı"])
+
+    # --- Questions ---
+    with tabs[1]:
+        render_qa(sess, now)
 
     # --- Overview ---
     with tabs[0]:
@@ -188,7 +251,7 @@ def render():
                 st.caption("Son 3 saniyede kimse görünmedi.")
 
     # --- Routes ---
-    with tabs[1]:
+    with tabs[2]:
         tr = stats.transitions(v_cam_f)
         ts = stats.transition_summary(tr)
         st.subheader("Kameralar arası geçişler")
@@ -223,7 +286,7 @@ def render():
             "Görünür süre": r["time_in_view_s"].map(fmt_dur)}), hide_index=True, use_container_width=True)
 
     # --- Heat map ---
-    with tabs[2]:
+    with tabs[3]:
         cams = sess.cameras
         cam = st.radio("Kamera", list(cams), format_func=sess.cam_name, horizontal=True)
         bg_path = sess.path / f"background_cam{cam}.jpg"
@@ -264,7 +327,7 @@ def render():
             st.caption("Beyaz çerçeveler tanımlı alanlar, kırmızı çizgiler sayaç çizgileri.")
 
     # --- Zones ---
-    with tabs[3]:
+    with tabs[4]:
         if not any(c.get("zones") for c in sess.cameras.values()):
             st.info("Bu oturumda alan tanımlı değil. Kamera dosyasına `zones:` ekleyin "
                     "(`python tools/draw_zones.py --cameras <dosya> --camera <id>` ile çizilir).")
@@ -302,7 +365,7 @@ def render():
                              hide_index=True, use_container_width=True)
 
     # --- Counting lines ---
-    with tabs[4]:
+    with tabs[5]:
         if not any(c.get("lines") for c in sess.cameras.values()):
             st.info("Bu oturumda sayaç çizgisi tanımlı değil. Kamera dosyasına `lines:` ekleyin "
                     "(`tools/draw_zones.py` ile çizilir; ok yönünde geçiş = giriş).")
@@ -335,7 +398,7 @@ def render():
                         hide_index=True, use_container_width=True)
 
     # --- Health ---
-    with tabs[5]:
+    with tabs[6]:
         h = sess.health
         if h.empty:
             st.info("Bu oturumda sağlık kaydı yok. Sağlık bilgisi (işleme hızı, bağlantı durumu) canlı "

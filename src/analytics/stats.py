@@ -226,6 +226,31 @@ def routes(v: pd.DataFrame, name=lambda p: str(p), min_dwell: float = 1.0) -> pd
     return pd.DataFrame(rows, columns=cols).sort_values("first_seen").reset_index(drop=True)
 
 
+def route_counts(v: pd.DataFrame, name=lambda p: str(p), min_dwell: float = 1.0,
+                 min_places: int = 2) -> pd.DataFrame:
+    """
+    How many people followed each route (Faz 6). A route is the sequence of places
+    a person visited, in order, with repeats of the same place in a row collapsed
+    (corridor -> corridor = corridor). People seen in fewer than `min_places`
+    places have no route and are left out.
+    """
+    cols = ["route", "people", "pids"]
+    if v.empty:
+        return pd.DataFrame(columns=cols)
+    seqs: Dict[str, List[int]] = {}
+    for pid, grp in v[v["dwell"] >= min_dwell].sort_values("start").groupby("pid"):
+        seq = []
+        for p in grp["place"]:
+            if not seq or seq[-1] != p:
+                seq.append(p)
+        if len(seq) >= min_places:
+            seqs.setdefault(" → ".join(name(p) for p in seq), []).append(int(pid))
+    if not seqs:
+        return pd.DataFrame(columns=cols)
+    out = pd.DataFrame([(r, len(p), p) for r, p in seqs.items()], columns=cols)
+    return out.sort_values(["people", "route"], ascending=[False, True]).reset_index(drop=True)
+
+
 # --------------------------------------------------------------------- time
 
 def occupancy(pos: pd.DataFrame, bin_seconds: float) -> pd.DataFrame:
